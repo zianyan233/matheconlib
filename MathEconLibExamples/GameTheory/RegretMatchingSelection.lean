@@ -6,6 +6,7 @@ Authors: Yuanhongde Wang
 module
 
 public import MathEconLib.GameTheory.Strategic.Mixed.Finite
+public import Mathlib.Analysis.Real.Sqrt
 import Mathlib.Tactic.FinCases
 import Mathlib.Tactic.FieldSimp
 
@@ -222,6 +223,108 @@ public theorem different_selections :
   · intro h
     have := congrArg (fun s : Strategies ↦ s 0 0) h
     norm_num [target_row, p, q] at this
+
+/-! ### Design check for #1863: a supplied first play
+
+Use the ordinary signed path, not RM+. The standard positive-part potential argument
+(cf. Arthur Freitas Ramos, verified-regret-matching-lean, Basic and Bounds, 52e2c3d)
+needs only proportionality at positive horizons. No condition on the initial
+distribution is required by the selector. Charge actual squared stage gains.
+-/
+
+private lemma square_increment (x y : ℝ) :
+    max (x + y) 0 ^ 2 ≤ max x 0 ^ 2 + 2 * (max x 0 * y) + y ^ 2 := by
+  have h : max (x + y) 0 ^ 2 ≤ (max x 0 + y) ^ 2 := by
+    rcases le_total (x + y) 0 with h | h
+    · rw [max_eq_right h, zero_pow (by decide : 2 ≠ 0)]
+      exact sq_nonneg _
+    · rw [max_eq_left h]
+      exact pow_le_pow_left₀ h (add_le_add_left (le_max_left x 0) y) 2
+  linarith
+
+/-- One player's path. Positive scores need only be a multiple of the current
+probabilities for t > 0. The incumbent centers the gains under the actual play. -/
+public theorem supplied_potential {A : Type*} [Fintype A] (p : ℕ → A → ℝ)
+    (g : ℕ → A → ℝ) (center : ∀ t, ∑ a, p t a * g t a = 0)
+    (rule : ∀ t, 0 < t → ∃ c : ℝ, ∀ a, max (∑ k ∈ Finset.range t, g k a) 0 = c * p t a)
+    (T : ℕ) :
+    ∑ a, max (∑ k ∈ Finset.range T, g k a) 0 ^ 2 ≤
+      ∑ t ∈ Finset.range T, ∑ a, g t a ^ 2 := by
+  induction T with
+  | zero => simp
+  | succ t ih =>
+    have cancel : ∑ a, max (∑ k ∈ Finset.range t, g k a) 0 * g t a = 0 := by
+      by_cases ht : t = 0
+      · simp [ht]
+      obtain ⟨c, hc⟩ := rule t (Nat.pos_of_ne_zero ht)
+      simp only [hc, mul_assoc, ← Finset.mul_sum, center, mul_zero]
+    simp only [Finset.sum_range_succ]
+    refine (Finset.sum_le_sum fun a _ ↦ square_increment _ _).trans ?_
+    rw [Finset.sum_add_distrib, Finset.sum_add_distrib, ← Finset.mul_sum,
+      cancel, mul_zero, add_zero]
+    exact add_le_add_left ih _
+
+private lemma gain_center (s : Strategies) (i : Fin 2) :
+    ∑ a, s i a * gain s i a = 0 := by
+  simp only [gain, mul_sub, Finset.sum_sub_distrib, ← Finset.sum_mul,
+    show ∑ a, s i a = 1 from (s i).sum_one, one_mul]
+  fin_cases i <;> simp [Fin.sum_univ_three, payoff, value]
+  ring
+
+private lemma positive_proportional (r : Fin 3 → ℝ) {d : ℝ} (hd : 0 < d) :
+    ∃ c : ℝ, ∀ a, max (r a) 0 = c * matchRegret (fun b ↦ r b / d) a := by
+  let q := fun b ↦ r b / d
+  have hs (a : Fin 3) : max (q a) 0 = max (r a) 0 / d := by
+    simpa only [q, zero_div] using max_div_div_right hd.le (r a) 0
+  refine ⟨d * mass q, fun a ↦ ?_⟩
+  change max (r a) 0 = _ * matchRegret q a
+  by_cases h : mass q = 0
+  · have hz : max (q a) 0 ≤ mass q :=
+      Finset.single_le_sum (f := fun b ↦ max (q b) 0)
+        (fun _ _ ↦ le_max_right _ _) (Finset.mem_univ a)
+    rw [h, mul_zero, zero_mul]
+    rw [hs, h, div_le_iff₀ hd, zero_mul] at hz
+    exact le_antisymm hz (le_max_right _ _)
+  · unfold matchRegret
+    rw [dite_eq_right h]
+    change max (r a) 0 = d * mass q * (max (q a) 0 / mass q)
+    rw [hs]
+    field_simp
+
+/-- Signed gain for an actual play of the example, relative to the incumbent. -/
+public def stageGain (s : Strategies) (i : Fin 2) (t : ℕ) (a : Fin 3) : ℝ :=
+  game.finiteExpectedPayoff i (Function.update (play s t) i (FinDist.pure a)) -
+    game.finiteExpectedPayoff i (play s t)
+
+/-- The concrete simultaneous trajectory, with any initial profile, satisfies the
+data-dependent bound. This includes the supplied play, even at horizon one. -/
+public theorem selection_potential (s : Strategies) (i : Fin 2) (T : ℕ) :
+    ∑ a, max (∑ k ∈ Finset.range T, stageGain s i k a) 0 ^ 2 ≤
+      ∑ t ∈ Finset.range T, ∑ a, stageGain s i t a ^ 2 := by
+  refine supplied_potential (fun t a ↦ play s t i a) (stageGain s i)
+    (fun t ↦ gain_center (play s t) i) ?_ T
+  rintro (_ | n) ht
+  · exact (Nat.lt_irrefl _ ht).elim
+  have timing (m : ℕ) (a : Fin 3) :
+      ∑ k ∈ Finset.range (m + 1), stageGain s i k a = cumulative s m i a := by
+    induction m with
+    | zero => simp [stageGain, cumulative, gain, play_zero]
+    | succ m ih =>
+      rw [Finset.sum_range_succ, ih, cumulative]
+      simp only [stageGain, play, Pi.add_apply, gain]
+  simp only [timing, play]
+  exact positive_proportional (cumulative s n i) (d := (n : ℝ) + 1) (by positivity)
+
+/-- Each fixed pure action's average advantage, using the actual cost of every play. -/
+public theorem selection_average (s : Strategies) (i : Fin 2) (a : Fin 3)
+    {T : ℕ} (hT : 0 < T) :
+    (∑ k ∈ Finset.range T, stageGain s i k a) / T ≤
+      Real.sqrt (∑ t ∈ Finset.range T, ∑ b, stageGain s i t b ^ 2) / T := by
+  have h := (Finset.single_le_sum
+    (f := fun b ↦ max (∑ k ∈ Finset.range T, stageGain s i k b) 0 ^ 2)
+    (fun _ _ ↦ sq_nonneg _) (Finset.mem_univ a)).trans (selection_potential s i T)
+  apply div_le_div_of_nonneg_right _ (by positivity)
+  exact (le_max_left _ 0).trans (Real.le_sqrt_of_sq_le h)
 
 end MathEconLibExamples.GameTheory.RegretMatchingSelection
 
