@@ -6,7 +6,7 @@ Authors: Yuanhongde Wang
 module
 
 public import MathEconLib.GameTheory.Strategic.Mixed.Finite
-public import Mathlib.Analysis.Real.Sqrt
+public import MathEconLibExamples.GameTheory.RegretMatchingBridge
 import Mathlib.Tactic.FinCases
 import Mathlib.Tactic.FieldSimp
 
@@ -110,21 +110,13 @@ private def gain (s : Strategies) : Regrets := fun i a ↦
   game.finiteExpectedPayoff i (Function.update s i (FinDist.pure a)) -
     game.finiteExpectedPayoff i s
 
-private def mass (r : Fin 3 → ℝ) : ℝ := ∑ a, max (r a) 0
+open MathEconLibExamples.GameTheory.RegretMatchingBridge
 
-/-- Only the action rule clips regrets. Zero positive mass gives uniform play. -/
-private def matchRegret (r : Fin 3 → ℝ) : Mix :=
-  if h : mass r = 0 then FinDist.uniform
-  else ⟨fun a ↦ max (r a) 0 / mass r, fun a ↦
-    div_nonneg (le_max_right _ _) (Finset.sum_nonneg fun _ _ ↦ le_max_right _ _), by
-    rw [← Finset.sum_div]
-    exact div_self h⟩
-
-example : matchRegret 0 = FinDist.uniform := by
-  simp [matchRegret, mass]
+example : selector (0 : Fin 3 → ℝ) = FinDist.uniform := by
+  simp [selector, mass]
 
 private def update (n : ℕ) (r : Regrets) : Strategies := fun i ↦
-  matchRegret (fun a ↦ r i a / ((n : ℝ) + 1))
+  selector (fun a ↦ r i a / ((n : ℝ) + 1))
 
 /-- Zero prior regrets. State `n` includes the supplied play 0 through play `n`. -/
 private def cumulative (s : Strategies) : ℕ → Regrets
@@ -140,22 +132,15 @@ public def play (s : Strategies) : ℕ → Strategies
 public lemma play_zero (s : Strategies) : play s 0 = s := by
   rw [play]
 
--- Timing check: neither the supplied play nor the most recent gain is dropped.
-example (s : Strategies) (n : ℕ) :
-    cumulative s n = ∑ k ∈ Finset.range (n + 1), gain (play s k) := by
-  induction n with
-  | zero => simp [cumulative, play_zero]
-  | succ n ih => rw [Finset.sum_range_succ, ← ih, cumulative, play]
-
 /-- Averaging preserves the normalized positive part when its original mass is one. -/
 private lemma match_average (r : Fin 3 → ℝ) (x : Mix) {d : ℝ} (hd : 0 < d)
-    (h : ∀ a, max (r a) 0 = x a) : matchRegret (fun a ↦ r a / d) = x := by
+    (h : ∀ a, max (r a) 0 = x a) : selector (fun a ↦ r a / d) = x := by
   have hs (a : Fin 3) : max (r a / d) 0 = x a / d := by
     simpa only [zero_div, h] using max_div_div_right hd.le (r a) 0
   have hm : mass (fun a ↦ r a / d) = 1 / d := by
     simp only [mass, hs, ← Finset.sum_div]
     rw [show ∑ a, x a = 1 from x.sum_one]
-  unfold matchRegret
+  unfold selector
   have hpos : 0 < mass (fun a ↦ r a / d) := hm.symm ▸ one_div_pos.mpr hd
   rw [dite_eq_right hpos.ne']
   apply Subtype.ext
@@ -224,46 +209,6 @@ public theorem different_selections :
     have := congrArg (fun s : Strategies ↦ s 0 0) h
     norm_num [target_row, p, q] at this
 
-/-! ### Design check for #1863: a supplied first play
-
-Use the ordinary signed path, not RM+. The standard positive-part potential argument
-(cf. Arthur Freitas Ramos, verified-regret-matching-lean, Basic and Bounds, 52e2c3d)
-needs only proportionality at positive horizons. No condition on the initial
-distribution is required by the selector. Charge actual squared stage gains.
--/
-
-private lemma square_increment (x y : ℝ) :
-    max (x + y) 0 ^ 2 ≤ max x 0 ^ 2 + 2 * (max x 0 * y) + y ^ 2 := by
-  have h : max (x + y) 0 ^ 2 ≤ (max x 0 + y) ^ 2 := by
-    rcases le_total (x + y) 0 with h | h
-    · rw [max_eq_right h, zero_pow (by decide : 2 ≠ 0)]
-      exact sq_nonneg _
-    · rw [max_eq_left h]
-      exact pow_le_pow_left₀ h (add_le_add_left (le_max_left x 0) y) 2
-  linarith
-
-/-- One player's path. Positive scores need only be a multiple of the current
-probabilities for t > 0. The incumbent centers the gains under the actual play. -/
-public theorem supplied_potential {A : Type*} [Fintype A] (p : ℕ → A → ℝ)
-    (g : ℕ → A → ℝ) (center : ∀ t, ∑ a, p t a * g t a = 0)
-    (rule : ∀ t, 0 < t → ∃ c : ℝ, ∀ a, max (∑ k ∈ Finset.range t, g k a) 0 = c * p t a)
-    (T : ℕ) :
-    ∑ a, max (∑ k ∈ Finset.range T, g k a) 0 ^ 2 ≤
-      ∑ t ∈ Finset.range T, ∑ a, g t a ^ 2 := by
-  induction T with
-  | zero => simp
-  | succ t ih =>
-    have cancel : ∑ a, max (∑ k ∈ Finset.range t, g k a) 0 * g t a = 0 := by
-      by_cases ht : t = 0
-      · simp [ht]
-      obtain ⟨c, hc⟩ := rule t (Nat.pos_of_ne_zero ht)
-      simp only [hc, mul_assoc, ← Finset.mul_sum, center, mul_zero]
-    simp only [Finset.sum_range_succ]
-    refine (Finset.sum_le_sum fun a _ ↦ square_increment _ _).trans ?_
-    rw [Finset.sum_add_distrib, Finset.sum_add_distrib, ← Finset.mul_sum,
-      cancel, mul_zero, add_zero]
-    exact add_le_add_left ih _
-
 private lemma gain_center (s : Strategies) (i : Fin 2) :
     ∑ a, s i a * gain s i a = 0 := by
   simp only [gain, mul_sub, Finset.sum_sub_distrib, ← Finset.sum_mul,
@@ -271,60 +216,90 @@ private lemma gain_center (s : Strategies) (i : Fin 2) :
   fin_cases i <;> simp [Fin.sum_univ_three, payoff, value]
   ring
 
-private lemma positive_proportional (r : Fin 3 → ℝ) {d : ℝ} (hd : 0 < d) :
-    ∃ c : ℝ, ∀ a, max (r a) 0 = c * matchRegret (fun b ↦ r b / d) a := by
-  let q := fun b ↦ r b / d
-  have hs (a : Fin 3) : max (q a) 0 = max (r a) 0 / d := by
-    simpa only [q, zero_div] using max_div_div_right hd.le (r a) 0
-  refine ⟨d * mass q, fun a ↦ ?_⟩
-  change max (r a) 0 = _ * matchRegret q a
-  by_cases h : mass q = 0
-  · have hz : max (q a) 0 ≤ mass q :=
-      Finset.single_le_sum (f := fun b ↦ max (q b) 0)
-        (fun _ _ ↦ le_max_right _ _) (Finset.mem_univ a)
-    rw [h, mul_zero, zero_mul]
-    rw [hs, h, div_le_iff₀ hd, zero_mul] at hz
-    exact le_antisymm hz (le_max_right _ _)
-  · unfold matchRegret
-    rw [dite_eq_right h]
-    change max (r a) 0 = d * mass q * (max (q a) 0 / mass q)
-    rw [hs]
-    field_simp
-
 /-- Signed gain for an actual play of the example, relative to the incumbent. -/
 public def stageGain (s : Strategies) (i : Fin 2) (t : ℕ) (a : Fin 3) : ℝ :=
   game.finiteExpectedPayoff i (Function.update (play s t) i (FinDist.pure a)) -
     game.finiteExpectedPayoff i (play s t)
 
-/-- The concrete simultaneous trajectory, with any initial profile, satisfies the
-data-dependent bound. This includes the supplied play, even at horizon one. -/
+/-- Index the original state by the number of plays: state n in #1812 is score (n+1). -/
+public def score (s : Strategies) (i : Fin 2) : ℕ → Fin 3 → ℝ
+  | 0 => 0
+  | n + 1 => cumulative s n i
+
+/-- There is no prior score, even when the first play is nonuniform. -/
+public theorem score_zero (s : Strategies) (i : Fin 2) (a : Fin 3) : score s i 0 a = 0 := by
+  simp [score]
+
+/-- The same pre-update profile supplies both payoffs, including at time zero. -/
+public theorem score_succ (s : Strategies) (i : Fin 2) (t : ℕ) (a : Fin 3) :
+    score s i (t + 1) a = score s i t a + stageGain s i t a := by
+  cases t with
+  | zero => simp [score, cumulative, stageGain, gain, play_zero]
+  | succ n => rfl
+
+/-- Exactly the first T gains contribute; the gain at time T is excluded. -/
+public theorem score_eq_sum (s : Strategies) (i : Fin 2) (T : ℕ) (a : Fin 3) :
+    score s i T a = ∑ k ∈ Finset.range T, stageGain s i k a :=
+  signed_sum _ _ (score_zero s i) (score_succ s i) T a
+
+/-- The average-score implementation really selects from the signed cumulative scores. -/
+public theorem play_selected (s : Strategies) (i : Fin 2) (t : ℕ) (ht : 0 < t) :
+    play s t i = selector (score s i t) := by
+  cases t with
+  | zero => exact (Nat.lt_irrefl _ ht).elim
+  | succ n => exact selector_div (cumulative s n i) (d := (n : ℝ) + 1) (by positivity)
+
+/-- Exact mass identity, including the fallback branch. -/
+public theorem play_mass (s : Strategies) (i : Fin 2) (t : ℕ) (ht : 0 < t) (a : Fin 3) :
+    max (score s i t a) 0 = mass (score s i t) * play s t i a := by
+  rw [play_selected s i t ht]
+  exact selector_mass _ _
+
+/-- A supplied Nash profile is not yet a selected profile. Every target has a pure
+column, but its first update falls back to uniform play for both players. -/
+public theorem target_moves (p : Segment) :
+    game.IsFiniteMixedNash (play (target p) 0) ∧
+    play (target p) 1 = (fun _ ↦ FinDist.uniform) ∧
+    play (target p) 1 ≠ play (target p) 0 := by
+  have nex : play (target p) 1 = (fun _ ↦ FinDist.uniform) := by
+    funext i
+    have hn := ((StrategicGame.isFiniteMixedNash_iff game _).mp (target_nash p)) i
+    have h (a : Fin 3) : score (target p) i 1 a ≤ 0 := by
+      rw [score_succ, score_zero, zero_add, stageGain, play_zero]
+      exact sub_nonpos.mpr (hn (FinDist.pure a))
+    have hz : mass (score (target p) i 1) = 0 :=
+      Finset.sum_eq_zero fun a _ ↦ max_eq_right (h a)
+    rw [play_selected _ _ _ Nat.one_pos, selector, dite_eq_left hz]
+  rw [play_zero]
+  refine ⟨target_nash p, nex, ?_⟩
+  rw [nex]
+  intro he
+  have bad := congrArg (fun x : Strategies ↦ x 1 0) he
+  norm_num [target_col] at bad
+
+/-- The data-dependent bound for the actual path, with any supplied initial profile. -/
 public theorem selection_potential (s : Strategies) (i : Fin 2) (T : ℕ) :
     ∑ a, max (∑ k ∈ Finset.range T, stageGain s i k a) 0 ^ 2 ≤
       ∑ t ∈ Finset.range T, ∑ a, stageGain s i t a ^ 2 := by
-  refine supplied_potential (fun t a ↦ play s t i a) (stageGain s i)
-    (fun t ↦ gain_center (play s t) i) ?_ T
-  rintro (_ | n) ht
-  · exact (Nat.lt_irrefl _ ht).elim
-  have timing (m : ℕ) (a : Fin 3) :
-      ∑ k ∈ Finset.range (m + 1), stageGain s i k a = cumulative s m i a := by
-    induction m with
-    | zero => simp [stageGain, cumulative, gain, play_zero]
-    | succ m ih =>
-      rw [Finset.sum_range_succ, ih, cumulative]
-      simp only [stageGain, play, Pi.add_apply, gain]
-  simp only [timing, play]
-  exact positive_proportional (cumulative s n i) (d := (n : ℝ) + 1) (by positivity)
+  simp only [← score_eq_sum]
+  exact supplied_potential (score s i) (fun t a ↦ play s t i a) (stageGain s i)
+    (score_zero s i) (score_succ s i) (fun t ↦ gain_center (play s t) i) (play_mass s i) T
 
 /-- Each fixed pure action's average advantage, using the actual cost of every play. -/
 public theorem selection_average (s : Strategies) (i : Fin 2) (a : Fin 3)
     {T : ℕ} (hT : 0 < T) :
     (∑ k ∈ Finset.range T, stageGain s i k a) / T ≤
       Real.sqrt (∑ t ∈ Finset.range T, ∑ b, stageGain s i t b ^ 2) / T := by
-  have h := (Finset.single_le_sum
-    (f := fun b ↦ max (∑ k ∈ Finset.range T, stageGain s i k b) 0 ^ 2)
-    (fun _ _ ↦ sq_nonneg _) (Finset.mem_univ a)).trans (selection_potential s i T)
   apply div_le_div_of_nonneg_right _ (by positivity)
-  exact (le_max_left _ 0).trans (Real.le_sqrt_of_sq_le h)
+  exact pure_cost (fun b ↦ ∑ t ∈ Finset.range T, stageGain s i t b) (selection_potential s i T) a
+
+/-- A fixed mixed deviation under a within-round payoff spread bound. -/
+public theorem selection_mixed (s : Strategies) (i : Fin 2) (T : ℕ) (q : Mix)
+    {B : ℝ} (hB : 0 ≤ B)
+    (spread : ∀ t < T, ∀ a b, stageGain s i t a - stageGain s i t b ≤ B) :
+    ∑ a, q a * score s i T a ≤ B * Real.sqrt (Fintype.card (Fin 3) * (T : ℝ)) :=
+  mixed_regret (score s i) (stageGain s i) (fun t ↦ play s t i) (score_zero s i)
+    (score_succ s i) (fun t ↦ gain_center (play s t) i) (play_mass s i) T hB spread q
 
 end MathEconLibExamples.GameTheory.RegretMatchingSelection
 
