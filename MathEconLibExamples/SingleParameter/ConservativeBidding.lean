@@ -6,6 +6,7 @@ Authors: Yuanhongde Wang
 module
 
 public import MathEconLib.ValueDistribution.UniformPricing
+import MathEconLib.ValueDistribution.BestFixedRule
 import Mathlib.Analysis.SpecialFunctions.Integrals.Basic
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.FinCases
@@ -181,20 +182,35 @@ private theorem best_pointwise (v : ℝ) (i : Fin 3) :
   unfold best rule
   split_ifs <;> fin_cases i <;> norm_num [high, low, auction, bid] <;> linarith
 
+private def weighted (w : ℝ) (P Q : SingleParameterProblem (Fin 3)) : ℝ :=
+  w * (∫ v, P.U v ∂(prior : Measure ℝ)) + (1 - w) * (∫ v, Q.U v ∂(prior : Measure ℝ))
+
+-- Compare common rules, not the two played rules.
+private theorem weighted_le (w : ℝ) {s t : ℝ → Fin 3} (hs : Measurable s) (ht : Measurable t)
+    (h : ∀ v ∈ Icc (0 : ℝ) 1, ∀ i, w * high.payoff v i + (1 - w) * low.payoff v i ≤
+      w * high.payoff v (t v) + (1 - w) * low.payoff v (t v)) :
+    weighted w (high.withStrategy s) (low.withStrategy s) ≤
+      weighted w (high.withStrategy t) (low.withStrategy t) := by
+  have opt := isGreatest_weightedUtility_of_pointwise
+    (uniformInterval_supported 0 1 zero_lt_one) ![high, low] ![w, 1 - w] ht (by
+      intro v hv i
+      simpa [Fin.sum_univ_two] using h v hv i)
+  have le := opt.2 (mem_image_of_mem _ (show s ∈ {u | Measurable u} from hs))
+  simpa [weighted, Fin.sum_univ_two] using le
+
 private theorem average_le {s : ℝ → Fin 3} (hs : Measurable s) :
     average (high.withStrategy s) (low.withStrategy s) ≤ 5 / 32 := by
   rw [← best_utility]
+  have le := weighted_le (1 / 2) hs (measurable_rule (1 / 4) (3 / 4)) (by
+    intro v _ i
+    have h := best_pointwise v i
+    unfold best at h
+    linarith)
+  change average (high.withStrategy s) (low.withStrategy s) ≤
+    average (high.withStrategy (rule (1 / 4) (3 / 4))) (low.withStrategy (rule (1 / 4) (3 / 4)))
   unfold average
-  apply div_le_div_of_nonneg_right _ (by norm_num)
-  -- Both rounds have the same marginal law, so we can integrate the pointwise sum.
-  have integrable (P : SingleParameterProblem (Fin 3)) {u : ℝ → Fin 3} (hu : Measurable u) :
-      Integrable (P.withStrategy u).U (prior : Measure ℝ) :=
-    integrable_affine P.allocation P.payment hu
-  have hb : Measurable best := measurable_rule _ _
-  rw [← integral_add (integrable high hs) (integrable low hs),
-    ← integral_add (integrable high hb) (integrable low hb)]
-  exact integral_mono ((integrable high hs).add (integrable low hs))
-    ((integrable high hb).add (integrable low hb)) fun v ↦ best_pointwise v (s v)
+  unfold weighted at le
+  linarith
 
 private theorem posted_optimum :
     IsGreatest ((fun p ↦ prior.sellerProfit
@@ -255,27 +271,6 @@ public theorem exists_conservative_separation :
     norm_num
 
 /-! ## Varying the frequency of the high reserve -/
-
-private def weighted (w : ℝ) (P Q : SingleParameterProblem (Fin 3)) : ℝ :=
-  w * (∫ v, P.U v ∂(prior : Measure ℝ)) + (1 - w) * (∫ v, Q.U v ∂(prior : Measure ℝ))
-
--- Compare common rules, not the two played rules.
-private theorem weighted_le (w : ℝ) {s t : ℝ → Fin 3} (hs : Measurable s) (ht : Measurable t)
-    (h : ∀ v ∈ Icc (0 : ℝ) 1, ∀ i, w * high.payoff v i + (1 - w) * low.payoff v i ≤
-      w * high.payoff v (t v) + (1 - w) * low.payoff v (t v)) :
-    weighted w (high.withStrategy s) (low.withStrategy s) ≤
-      weighted w (high.withStrategy t) (low.withStrategy t) := by
-  have hi (P : SingleParameterProblem (Fin 3)) {u : ℝ → Fin 3} (hu : Measurable u) :
-      Integrable (P.withStrategy u).U (prior : Measure ℝ) :=
-    integrable_affine P.allocation P.payment hu
-  unfold weighted
-  simp only [← integral_const_mul]
-  rw [← integral_add ((hi high hs).const_mul _) ((hi low hs).const_mul _),
-    ← integral_add ((hi high ht).const_mul _) ((hi low ht).const_mul _)]
-  apply integral_mono_ae (((hi high hs).const_mul _).add ((hi low hs).const_mul _))
-    (((hi high ht).const_mul _).add ((hi low ht).const_mul _))
-  filter_upwards [uniformInterval_supported 0 1 zero_lt_one] with v hv
-  exact h v hv (s v)
 
 private def cutoff (w : ℝ) := if w ≤ 1 / 3 then 1 else (1 + w) / (4 * w)
 
