@@ -38,6 +38,10 @@ assumed.
   each agent zero whenever they report their anchor type, for every fixed profile of opponents'
   reports.
 
+For a menu of constrained reports, truthful payments are bounded potentials of the misreport
+quiver. The shared path bounds give feasibility and both extremal schedules, including at reports
+outside the menu. For a finite menu the worst pairwise shortfall gives the sharp relaxation cost.
+
 ## Main statements
 
 * `DirectMechanism.Quasilinear.isGreatest_payment`, `DirectMechanism.Quasilinear.isLeast_payment`:
@@ -126,48 +130,6 @@ theorem exists_payment_eq_iff (h : CyclicallyMonotone v f) (a t : T) (c : ℝ) :
   · rintro ⟨φ, hφ, ha, ht⟩
     exact ⟨fun x ↦ φ ⟨x⟩, (truthful_iff_potential _).2 hφ, ha, ht⟩
 
-/-- Suppose that for every pair `s, t` in a nonempty set of reports `S`, the floor at `t` is at
-most the ceiling at `s` plus the path potential from `s` to `t`.
-The greatest truthful payment schedule respecting these intervals is the
-pointwise infimum of the Rochet schedules anchored at each ceiling. This also determines the
-greatest charges outside `S`, even if no single ceiling attains the infimum. -/
-theorem isGreatest_payment_mem_Icc (h : CyclicallyMonotone v f) {S : Set T} (hS : S.Nonempty)
-    (lower upper : T → ℝ)
-    (hcompat : ∀ s ∈ S, ∀ t ∈ S, lower t - upper s ≤
-      Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨s⟩ ⟨t⟩) :
-    IsGreatest {p : T → ℝ | (∀ t s, v t (f s) - p s ≤ v t (f t) - p t) ∧
-        ∀ t ∈ S, p t ∈ Set.Icc (lower t) (upper t)}
-      fun t ↦ ⨅ s : S, upper s +
-        Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨s⟩ ⟨t⟩ := by
-  let q (s : S) (t : T) := upper s +
-    Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨s⟩ ⟨t⟩
-  have hq (s : S) (x y : T) : q s y - q s x ≤ misreportLoss v f x y := by
-    dsimp only [q]
-    rw [add_sub_add_left_eq_sub]
-    exact (truthful_iff_sub_le_misreportLoss v f _).1 (isGreatest_payment h s).1.1 x y
-  have hfloor (t : T) (ht : t ∈ S) (s : S) : lower t ≤ q s t :=
-    sub_le_iff_le_add'.mp (hcompat s s.property t ht)
-  -- The IC constraint for type a reporting t bounds the infimum even outside S.
-  obtain ⟨a, ha⟩ := hS
-  have : Nonempty S := ⟨⟨a, ha⟩⟩
-  have hb (t : T) : BddBelow (Set.range fun s : S ↦ q s t) := by
-    refine ⟨lower a - misreportLoss v f t a, ?_⟩
-    rintro _ ⟨s, rfl⟩
-    linarith only [hfloor a ha s, hq s t a]
-  have hle (t : T) (s : S) : (⨅ r : S, q r t) ≤ q s t := ciInf_le (hb t) s
-  refine ⟨⟨(truthful_iff_sub_le_misreportLoss v f _).2 ?_, ?_⟩, ?_⟩
-  · intro x y
-    rw [sub_le_comm]
-    refine le_ciInf fun s ↦ ?_
-    linarith only [hle y s, hq s x y]
-  · intro t ht
-    refine ⟨le_ciInf (hfloor t ht), (hle t ⟨t, ht⟩).trans_eq ?_⟩
-    simp only [q, h.pathPotential_self, add_zero]
-  · rintro p ⟨hp, hpS⟩ t
-    refine le_ciInf fun s ↦ ?_
-    have hd := Quiver.le_pathPotential ((truthful_iff_potential p).1 hp) (a := ⟨s⟩) (t := ⟨t⟩)
-    exact (sub_le_iff_le_add'.mp hd).trans (add_le_add_left (hpS s s.property).2 _)
-
 /-- A cyclically monotone rule admits truthful payments within prescribed intervals on `S`
 exactly when every floor minus every ceiling is bounded by the corresponding path potential.
 Paths may pass through reports outside `S`. Equal floors and ceilings test whether a partial
@@ -183,10 +145,52 @@ theorem exists_payment_mem_Icc_iff (h : CyclicallyMonotone v f) (S : Set T)
     exact (sub_le_sub (hpS t ht).1 (hpS s hs).2).trans
       (Quiver.le_pathPotential ((truthful_iff_potential p).1 hp) (a := ⟨s⟩) (t := ⟨t⟩))
   · intro hcompat
-    rcases S.eq_empty_or_nonempty with rfl | hS
+    rcases S.eq_empty_or_nonempty with rfl | ⟨a, ha⟩
     · obtain ⟨p, hp⟩ := (exists_payment_iff_cyclicallyMonotone v f).2 h
       exact ⟨p, hp, by simp⟩
-    · exact ⟨_, (isGreatest_payment_mem_Icc h hS lower upper hcompat).1⟩
+    let x : S → Quiver.Complete T := fun s ↦ ⟨s⟩
+    obtain ⟨φ, hφ, hu, hl⟩ := (Quiver.exists_potential_bounds_iff
+      (w := Quiver.Complete.weight (misreportLoss v f)) (x := x) (y := x)
+      (u := fun s ↦ upper s) (l := fun s ↦ lower s)
+      (fun _ ↦ ⟨⟨a, ha⟩, inferInstance⟩) (fun _ ↦ ⟨⟨a, ha⟩, inferInstance⟩)).2
+        fun s t p ↦ (hcompat s s.property t t.property).trans
+          (h.pathPotential_le (Quiver.Complete.path t.val [] s.val) p)
+    exact ⟨fun t ↦ φ ⟨t⟩, (truthful_iff_potential _).2 hφ,
+      fun t ht ↦ ⟨hl ⟨t, ht⟩, hu ⟨t, ht⟩⟩⟩
+
+/-- Suppose that for every pair `s, t` in a nonempty set of reports `S`, the floor at `t` is at
+most the ceiling at `s` plus the path potential from `s` to `t`.
+The greatest truthful payment schedule respecting these intervals is the
+pointwise infimum of the Rochet schedules anchored at each ceiling. This also determines the
+greatest charges outside `S`, even if no single ceiling attains the infimum. -/
+theorem isGreatest_payment_mem_Icc (h : CyclicallyMonotone v f) {S : Set T} (hS : S.Nonempty)
+    (lower upper : T → ℝ)
+    (hcompat : ∀ s ∈ S, ∀ t ∈ S, lower t - upper s ≤
+      Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨s⟩ ⟨t⟩) :
+    IsGreatest {p : T → ℝ | (∀ t s, v t (f s) - p s ≤ v t (f t) - p t) ∧
+        ∀ t ∈ S, p t ∈ Set.Icc (lower t) (upper t)}
+      fun t ↦ ⨅ s : S, upper s +
+        Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨s⟩ ⟨t⟩ := by
+  obtain ⟨p, hp, hpS⟩ := (exists_payment_mem_Icc_iff h S lower upper).2 hcompat
+  have : Nonempty S := hS.to_subtype
+  let x : S → Quiver.Complete T := fun s ↦ ⟨s⟩
+  have hb (t : Quiver.Complete T) :
+      BddBelow (Set.range fun q : Σ s, Quiver.Path (x s) t ↦
+        upper q.1 + q.2.addWeight (Quiver.Complete.weight (misreportLoss v f))) := by
+    refine ⟨p t.as, Set.forall_mem_range.2 fun q ↦ ?_⟩
+    have hd := q.2.sub_le_addWeight (φ := fun z ↦ p z.as) ((truthful_iff_potential p).1 hp)
+    exact (sub_le_iff_le_add'.mp hd).trans (add_le_add_left (hpS q.1 q.1.property).2 _)
+  obtain ⟨⟨hφ, hu⟩, hmax⟩ := Quiver.isGreatest_upperPotential
+    (x := x) (u := fun s ↦ upper s) (fun _ ↦ ⟨Classical.arbitrary S, inferInstance⟩) hb
+  have hle := hmax (a := fun z ↦ p z.as)
+    ⟨(truthful_iff_potential p).1 hp, fun s ↦ (hpS s s.property).2⟩
+  rw [← funext (fun t : T ↦ Quiver.upperPotential_eq Quiver.Complete.isStronglyConnected
+    h x (fun s ↦ upper s) ⟨t⟩ (hb ⟨t⟩))]
+  refine ⟨⟨(truthful_iff_potential _).2 hφ, fun t ht ↦
+    ⟨(hpS t ht).1.trans (hle ⟨t⟩), hu ⟨t, ht⟩⟩⟩, ?_⟩
+  rintro r ⟨hr, hrS⟩ t
+  exact hmax (a := fun z ↦ r z.as)
+    ⟨(truthful_iff_potential r).1 hr, fun s ↦ (hrS s s.property).2⟩ ⟨t⟩
 
 /-- The dual lower envelope gives the least truthful charges on *all* reports.
 The constrained menu need not be finite and the supremum need not be attained. -/
@@ -198,34 +202,26 @@ theorem isLeast_payment_mem_Icc (h : CyclicallyMonotone v f) {S : Set T} (hS : S
         ∀ t ∈ S, p t ∈ Set.Icc (lower t) (upper t)}
       fun t ↦ ⨆ s : S, lower s -
         Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨t⟩ ⟨s⟩ := by
-  let q (s : S) (t : T) := lower s -
-    Quiver.pathPotential (Quiver.Complete.weight (misreportLoss v f)) ⟨t⟩ ⟨s⟩
-  have hq (s : S) (x y : T) : q s y - q s x ≤ misreportLoss v f x y := by
-    have hi := (truthful_iff_sub_le_misreportLoss v f _).1 (isLeast_payment h s).1.1 x y
-    dsimp only [q]
-    linarith only [hi]
-  have bound (p : T → ℝ) (hp : ∀ t s, v t (f s) - p s ≤ v t (f t) - p t)
-      (hpS : ∀ t ∈ S, p t ∈ Set.Icc (lower t) (upper t)) (t : T) (s : S) :
-      q s t ≤ p t := by
-    have hd := Quiver.le_pathPotential ((truthful_iff_potential p).1 hp) (a := ⟨t⟩) (t := ⟨s⟩)
-    exact sub_le_comm.mp ((sub_le_sub_right (hpS s s.property).1 _).trans hd)
   obtain ⟨p, hp, hpS⟩ := (exists_payment_mem_Icc_iff h S lower upper).2 hcompat
   have : Nonempty S := hS.to_subtype
-  have hb (t : T) : BddAbove (Set.range fun s : S ↦ q s t) := by
-    refine ⟨p t, ?_⟩
-    rintro _ ⟨s, rfl⟩
-    exact bound p hp hpS t s
-  have hle (t : T) (s : S) : q s t ≤ ⨆ r : S, q r t := le_ciSup (hb t) s
-  refine ⟨⟨(truthful_iff_sub_le_misreportLoss v f _).2 ?_, ?_⟩, ?_⟩
-  · intro x y
-    rw [sub_le_iff_le_add]
-    refine ciSup_le fun s ↦ ?_
-    exact (sub_le_iff_le_add.mp (hq s x y)).trans (add_le_add_right (hle x s) _)
-  · intro t ht
-    refine ⟨?_, (ciSup_le (bound p hp hpS t)).trans (hpS t ht).2⟩
-    simpa only [q, h.pathPotential_self, sub_zero] using hle t ⟨t, ht⟩
-  · rintro r ⟨hr, hrS⟩ t
-    exact ciSup_le (bound r hr hrS t)
+  let x : S → Quiver.Complete T := fun s ↦ ⟨s⟩
+  have hb (t : Quiver.Complete T) :
+      BddAbove (Set.range fun q : Σ s, Quiver.Path t (x s) ↦
+        lower q.1 - q.2.addWeight (Quiver.Complete.weight (misreportLoss v f))) := by
+    refine ⟨p t.as, Set.forall_mem_range.2 fun q ↦ ?_⟩
+    have hd := q.2.sub_le_addWeight (φ := fun z ↦ p z.as) ((truthful_iff_potential p).1 hp)
+    exact sub_le_comm.mp ((sub_le_sub_right (hpS q.1 q.1.property).1 _).trans hd)
+  obtain ⟨⟨hφ, hl⟩, hmin⟩ := Quiver.isLeast_lowerPotential
+    (y := x) (l := fun s ↦ lower s) (fun _ ↦ ⟨Classical.arbitrary S, inferInstance⟩) hb
+  have hle := hmin (a := fun z ↦ p z.as)
+    ⟨(truthful_iff_potential p).1 hp, fun s ↦ (hpS s s.property).1⟩
+  rw [← funext (fun t : T ↦ Quiver.lowerPotential_eq Quiver.Complete.isStronglyConnected
+    h x (fun s ↦ lower s) ⟨t⟩ (hb ⟨t⟩))]
+  refine ⟨⟨(truthful_iff_potential _).2 hφ, fun t ht ↦
+    ⟨hl ⟨t, ht⟩, (hle ⟨t⟩).trans (hpS t ht).2⟩⟩, ?_⟩
+  rintro r ⟨hr, hrS⟩ t
+  exact hmin (a := fun z ↦ r z.as)
+    ⟨(truthful_iff_potential r).1 hr, fun s ↦ (hrS s s.property).1⟩ ⟨t⟩
 
 /-- Worst positive shortfall over ordered pairs. Only the observations are finite;
 the path potential still uses the whole report space. -/
